@@ -538,7 +538,11 @@ def split_train_test(df, split_ratio=0.7, min_train_rows=120, warmup_rows=60):
     split = max(min_train_rows, int(len(df) * split_ratio))
     split = min(split, len(df) - 1)
     train_df = df.iloc[:split].copy()
-    test_df = df.iloc[max(0, split - warmup_rows):].copy()
+    # 测试集必须严格从 split 开始，不能往前吃 warmup_rows 行。
+    # 理由：那几行同时属于训练集，它们的收益会被算进样本外成绩 = 样本泄露。
+    # 指标预热由回测引擎自己处理（backtrader 的指标在 warmup 期不产生信号），
+    # 代价是测试集前若干根 bar 不交易——这也是实盘的真实情况（实盘同样没有前置均线）。
+    test_df = df.iloc[split:].copy()
     return train_df, test_df, split, warmup_rows
 
 
@@ -600,7 +604,8 @@ def backtest_strategy_out_of_sample(df, strategy_class, initial_cash=100000, str
     aligned_df, aligned_benchmark_df = align_with_benchmark(df, benchmark_df)
     train_df, test_df, split, warmup_rows = split_train_test(aligned_df, split_ratio=split_ratio)
     train_benchmark_df = aligned_benchmark_df.iloc[:split].copy() if aligned_benchmark_df is not None else None
-    test_benchmark_df = aligned_benchmark_df.iloc[max(0, split - warmup_rows):].copy() if aligned_benchmark_df is not None else None
+    # 基准同样严格对齐测试集，不重叠训练段
+    test_benchmark_df = aligned_benchmark_df.iloc[split:].copy() if aligned_benchmark_df is not None else None
     train_metrics = backtest_strategy(train_df, strategy_class, initial_cash=initial_cash, strategy_kwargs=strategy_kwargs, risk_config=risk_config, benchmark_df=train_benchmark_df)
     test_metrics = backtest_strategy(test_df, strategy_class, initial_cash=initial_cash, strategy_kwargs=strategy_kwargs, risk_config=risk_config, benchmark_df=test_benchmark_df)
     return train_metrics, test_metrics

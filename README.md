@@ -53,6 +53,18 @@
 | [`docs/03-a-share-pitfalls.md`](docs/03-a-share-pitfalls.md) | A 股工程细节（涨跌停、T+1、滑点）**＋ 两个回测引擎自身的坑**：日限熔断为什么永远不触发、`split-20` 造成的样本泄露 |
 | [`docs/04-accounting-audit.md`](docs/04-accounting-audit.md) | 账务审计：现金和流水对不上时，怎么一步步定位 |
 
+### 先跑一下（不需要 token）
+
+```bash
+git clone <this-repo> && cd a-share-quant-ops
+pip install backtrader pandas numpy tushare
+python examples/quickstart.py
+```
+
+它会用**合成数据**跑通全链路：规则回测 → 样本内外分割 → 回测引擎。跑通了说明环境没问题，再去接真实数据。
+
+**这一步不需要 Tushare token。** 仓库里所有模块都是惰性取 token 的，`import` 不会联网。
+
 ---
 
 ## 三个我认为最值钱的工程决定

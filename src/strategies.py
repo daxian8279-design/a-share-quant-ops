@@ -16,7 +16,10 @@ import backtrader as bt
 
 from common import backtest_strategy_out_of_sample, fetch_daily_bars, get_tushare_pro, years_ago_ymd
 
-pro = get_tushare_pro()
+# 注意：这里**不要**在模块顶层调用 get_tushare_pro()。
+# 顶层副作用会让 `import strategies` 直接要求 TUSHARE_TOKEN，
+# 别人 clone 下来想离线跑回测（用自带数据）会连 import 都失败。
+# 需要联网取数时，在函数内部惰性获取。
 
 # 风控参数（示例值，不是建议——请根据自己的资金规模和风险承受力重新设定）
 # 每个字段的含义见 docs/03-a-share-pitfalls.md
@@ -136,7 +139,7 @@ STRATEGIES = {
 
 
 def get_data(stock_code, start_date=None, end_date=None):
-    return fetch_daily_bars(pro, stock_code, start_date or years_ago_ymd(1), end_date, min_rows=120)
+    return fetch_daily_bars(get_tushare_pro(), stock_code, start_date or years_ago_ymd(1), end_date, min_rows=120)
 
 
 def run_all_strategies(stock_code="600519.SH", initial_cash=100000):
