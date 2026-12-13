@@ -265,3 +265,85 @@ for i in range(20, len(df)):
 ---
 
 *相关：`src/auto_trade.py`（撮合实现）、`src/common.py`（回测框架）*
+
+---
+
+## 十、walk-forward 的 `split - 20`：一行善意代码造成的泄露
+
+这条比第九节更常见，而且**写的人往往觉得自己在做好事**。
+
+### 错误写法
+
+```python
+split = int(len(df) * 0.7)
+train_df = df.iloc[:split]
+test_df  = df.iloc[split - 20:]     # ← 想让测试集有 20 天预热，好算均线
+```
+
+**看起来完全合理**：20 日均线需要 20 个数据点，测试集从头开始算的话前 20 天没有均线。
+
+**实际上这 20 行训练集的最后一天，同时也在测试集里。**
+
+### 后果有多严重
+
+```
+训练集：[0, split)
+测试集：[split-20, len)
+重叠区：[split-20, split)     ← 20 行
+```
+
+**如果行情在 split 附近正好有一波大涨，这 20 行会把最好的样本同时喂给训练和测试。**
+
+样本内挑参数时，这些参数的收益会被这 20 行抬高，然后你在测试集上又看到同样的 20 行——**不是策略学到了什么，是同一段行情被数了两遍。**
+
+**更隐蔽的地方：** 重叠只有 20 行，占 1000 行数据的 2%，看起来微不足道。但如果这 20 行恰好是转折点行情，对结果的影响可能远超 2%。
+
+### 正确做法
+
+```python
+train_df = df.iloc[:split]
+test_df  = df.iloc[split:]          # 严格不重叠
+```
+
+**预热数据的问题在别处解决：**
+
+```python
+# 方案 A：指标在完整 df 上算，回测只在测试段跑
+df = add_indicators(df)             # 全量算 MA20
+test_df = df.iloc[split:]           # 切片时指标已就绪，不重叠
+
+# 方案 B：测试集确实要预热，那就把预热段从训练集里扣掉
+warmup  = 20
+train_df = df.iloc[:split - warmup]
+test_df  = df.iloc[split - warmup:]  # 重叠的 warmup 行只用于算指标，不参与统计
+```
+
+**方案 B 的关键：重叠那几行只用来喂指标，**它的收益不能计入测试成绩**。很多实现漏了这一步，等于白搭。推荐方案 A，简单且不会算错。
+
+### 自查方法
+
+```python
+train_idx = set(train_df.index)
+test_idx  = set(test_df.index)
+assert not (train_idx & test_idx), f"训练集与测试集重叠 {len(train_idx & test_idx)} 行"
+```
+
+**这三行加在 walk-forward 循环里，`assert` 会直接把泄露挡在门口。**
+
+**判据：训练集和测试集的索引交集必须为空。** 不是"看起来差不多"，是要用 `set` 交出来是空集。
+
+### 同类问题
+
+| 写法 | 泄露形态 |
+|---|---|
+| `df.iloc[split-20:]` | 测试集往前吃训练集尾部 |
+| `train_test_split(shuffle=True)` | 时间序列被打乱，未来信息泄漏到过去 |
+| 全量 `df.mean()` 再切分 | 归一化/标准化用了未来数据 |
+| 用全量数据选因子再回测 | 因子筛选本身看过未来 |
+| 全量 `dropna()` 再切分 | 边界行被污染 |
+
+**共同点：任何"在切分之前就对全量数据做了什么"的操作，都是泄露候选。**
+
+---
+
+*相关：`src/auto_trade.py`（walk-forward 实现）、`docs/04-accounting-audit.md`*

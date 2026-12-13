@@ -50,7 +50,7 @@
 |---|---|
 | [`docs/01-false-fill-on-holiday.md`](docs/01-false-fill-on-holiday.md) | 休市日假成交：定时任务在非交易日被拉起，用缓存价撮合 |
 | [`docs/02-cron-discipline.md`](docs/02-cron-discipline.md) | 定时任务纪律：为什么「每 30 分钟跑一次」会在休市日出事 |
-| [`docs/03-a-share-pitfalls.md`](docs/03-a-share-pitfalls.md) | A 股工程细节：涨跌停不可成交、T+1、滑点，回测和实盘对不上的真正原因 |
+| [`docs/03-a-share-pitfalls.md`](docs/03-a-share-pitfalls.md) | A 股工程细节（涨跌停、T+1、滑点）**＋ 两个回测引擎自身的坑**：日限熔断为什么永远不触发、`split-20` 造成的样本泄露 |
 | [`docs/04-accounting-audit.md`](docs/04-accounting-audit.md) | 账务审计：现金和流水对不上时，怎么一步步定位 |
 
 ---
