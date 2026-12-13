@@ -1,0 +1,25 @@
+# 密钥与本地配置
+.env
+*.env
+token.txt
+config.local.*
+
+# 数据与缓存（Tushare 数据不得公开分发）
+data/
+cache/
+*.csv
+*.parquet
+*.feather
+*.db
+*.sqlite3
+*.jsonl
+
+# 运行产物
+logs/
+*.log
+state/
+*.pyc
+__pycache__/
+.DS_Store
+.venv/
+venv/
