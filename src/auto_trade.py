@@ -330,12 +330,12 @@ def run_auto_trade(candidates=None):
         return []
     top = results[0]
     print("\n" + "=" * 70)
-    print("🎯 最终推荐:")
-    print(f"\n  股票: {top['name']} ({top['code']})")
-    print(f"  现价: {top['price']:.2f}")
-    print(f"  20日涨幅: {top['change_20d']:+.1f}%")
-    print(f"  推荐策略: {top['best_strategy']}")
-    print(f"  验证期收益: {top['best_test_return']:+.1f}%")
+    # 措辞刻意避开「推荐/现价/涨幅」这类容易被读成荐股的说法。
+    # 这个函数输出的是「历史上哪个策略在这只票上样本外表现相对好」，不是交易建议。
+    print("📊 样本外表现相对较好的组合（纯历史回测结果，不构成任何投资建议）:")
+    print(f"\n  标的: {top['name']} ({top['code']})")
+    print(f"  策略: {top['best_strategy']}")
+    print(f"  样本外收益: {top['best_test_return']:+.1f}%（历史回测，不代表未来）")
     print("\n📋 所有策略样本外结果:")
     for name, metrics in top["all_strategies"].items():
         print(f"  {name}: 训练期 {metrics['train_return']:+.1f}% | 验证期 {metrics['test_return']:+.1f}%")
