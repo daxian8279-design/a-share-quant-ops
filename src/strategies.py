@@ -176,5 +176,6 @@ def run_all_strategies(stock_code="600519.SH", initial_cash=100000):
 
 
 if __name__ == "__main__":
-    stock = sys.argv[1] if len(sys.argv) > 1 else "603667.SH"
+    # 示例代码，请替换成你要回测的股票
+    stock = sys.argv[1] if len(sys.argv) > 1 else "600519.SH"
     run_all_strategies(stock)
