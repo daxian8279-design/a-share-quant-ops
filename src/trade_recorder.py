@@ -22,10 +22,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 
 # ── 常量 ──────────────────────────────────────────────────
@@ -110,6 +113,7 @@ class TradeRecorder:
         self._holdings: dict[str, dict] = {}  # code → {name, shares, total_cost, buy_date}
         self._cash: float = initial_cash
         self._reloaded = False
+        self._has_integrity_warnings = False   # 重放时是否发现数据异常
 
     # ── 属性 ──────────────────────────────────────────────
 
@@ -150,7 +154,10 @@ class TradeRecorder:
         total = self._cash
         for code, h in self._holdings.items():
             if h["shares"] > 0:
-                price = market_prices.get(code, 0)
+                price = market_prices.get(code)
+                if price is None:
+                    logger.warning("get_total_assets: %s 缺少市场价格，按 0 计算", code)
+                    price = 0
                 total += price * h["shares"]
         return round(total, 2)
 
@@ -187,7 +194,7 @@ class TradeRecorder:
         cost = gross + fee
 
         if cost > self._cash:
-            print(f"❌ 资金不足：需要 {cost:.2f}，现有 {self._cash:.2f}")
+            logger.warning("资金不足：需要 %.2f，现有 %.2f", cost, self._cash)
             return False
 
         # 扣款
@@ -228,7 +235,7 @@ class TradeRecorder:
             record.update(extra)
         self._append(record)
 
-        print(f"✅ 买入 {name}({code}) {shares}股 @ {price:.2f} 手续费 {fee:.2f}")
+        logger.info("买入 %s(%s) %d股 @ %.2f 手续费 %.2f", name, code, shares, price, fee)
         return True
 
     def record_sell(
@@ -251,10 +258,10 @@ class TradeRecorder:
         self._ensure_loaded()
         h = self._holdings.get(code)
         if not h or h["shares"] <= 0:
-            print(f"❌ 没有 {code} 的持仓")
+            logger.warning("没有 %s 的持仓", code)
             return None
         if shares > h["shares"]:
-            print(f"❌ 持仓不足：有 {h['shares']}，要卖 {shares}")
+            logger.warning("持仓不足：有 %d，要卖 %d", h['shares'], shares)
             return None
 
         gross = price * shares
@@ -294,7 +301,7 @@ class TradeRecorder:
         self._append(record)
 
         pct = (profit / (avg_cost_per_share * shares) * 100) if avg_cost_per_share and shares else 0
-        print(f"✅ 卖出 {name}({code}) {shares}股 @ {price:.2f} 盈亏 {profit:+.2f} ({pct:+.2f}%)")
+        logger.info("卖出 %s(%s) %d股 @ %.2f 盈亏 %+.2f (%+.2f%%)", name, code, shares, price, profit, pct)
         return {"profit": profit, "fee": fee, "net": net}
 
     # ── 内部方法 ──────────────────────────────────────────
@@ -310,6 +317,7 @@ class TradeRecorder:
         """从 intraday_trades.jsonl 重建持仓和现金。自动跳过重复记录。"""
         self._holdings = {}
         self._cash = self.initial_cash
+        self._has_integrity_warnings = False
 
         if not self.trades_path.exists():
             return
@@ -362,8 +370,9 @@ class TradeRecorder:
                         net = price * shares - fee
 
                         if code not in self._holdings:
-                            print(f"⚠ TradeRecorder: reload 时 {code} 卖出但无持仓记录，"
-                                  f"跳过现金增加 {net:,.2f}（疑似过剩卖出）")
+                            logger.warning("TradeRecorder: reload 时 %s 卖出但无持仓记录，"
+                                           "跳过现金增加 %.2f（疑似过剩卖出）", code, net)
+                            self._has_integrity_warnings = True
                             continue
 
                         h = self._holdings[code]
@@ -372,8 +381,9 @@ class TradeRecorder:
                         if effective_shares < shares:
                             oversold = shares - effective_shares
                             oversold_net = price * oversold - fee * (oversold / shares)
-                            print(f"⚠ TradeRecorder: reload 时 {code} 过剩卖出 {oversold}股，"
-                                  f"已截断，跳过现金 {oversold_net:,.2f}")
+                            logger.warning("TradeRecorder: reload 时 %s 过剩卖出 %d股，"
+                                           "已截断，跳过现金 %.2f", code, oversold, oversold_net)
+                            self._has_integrity_warnings = True
                             net -= oversold_net
 
                         self._cash += net
@@ -383,7 +393,7 @@ class TradeRecorder:
                         if h["shares"] <= 0:
                             del self._holdings[code]
         except Exception as e:
-            print(f"⚠ TradeRecorder: 重新加载 trades 文件失败: {e}")
+            logger.error("TradeRecorder: 重新加载 trades 文件失败: %s", e)
             self._holdings = {}
             self._cash = self.initial_cash
 

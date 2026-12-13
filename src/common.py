@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import json
+import logging
 import os
 import tempfile
 from datetime import datetime, timedelta
@@ -9,6 +10,8 @@ from pathlib import Path
 import backtrader as bt
 import pandas as pd
 import tushare as ts
+
+logger = logging.getLogger(__name__)
 
 
 def session_minutes_elapsed(now=None):
@@ -273,13 +276,13 @@ def load_fresh_cache(path, max_age_hours=24, allow_stale=False):
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, IOError) as e:
-        print(f"[Cache] ❌ {tag} JSON 解析失败: {e}")
+        logger.warning("[Cache] %s JSON 解析失败: %s", tag, e)
         return None, None
 
     # 检测新旧格式
     if not isinstance(raw, dict) or "_meta" not in raw:
         # 旧格式：无 _meta，假定数据即根对象
-        print(f"[Cache] ⚠️  {tag} 旧格式（无 _meta），请迁移到统一缓存格式")
+        logger.warning("[Cache] %s 旧格式（无 _meta），请迁移到统一缓存格式", tag)
         age_hours = _file_age_hours(path)
         meta = {"date": "unknown", "cached_at": "unknown", "stale": True, "age_hours": age_hours, "format": "legacy"}
         if allow_stale:
@@ -291,7 +294,7 @@ def load_fresh_cache(path, max_age_hours=24, allow_stale=False):
 
     # 校验 schema
     if meta.get("schema_version", 0) != CACHE_SCHEMA_VERSION:
-        print(f"[Cache] ⚠️  {tag} schema 版本不匹配 (cache={meta.get('schema_version')}, current={CACHE_SCHEMA_VERSION})")
+        logger.warning("[Cache] %s schema 版本不匹配 (cache=%s, current=%s)", tag, meta.get('schema_version'), CACHE_SCHEMA_VERSION)
 
     cache_date = meta.get("date", "")
     age_hours = _file_age_hours(path)
@@ -299,13 +302,13 @@ def load_fresh_cache(path, max_age_hours=24, allow_stale=False):
 
     if age_hours <= max_age_hours:
         meta["stale"] = False
-        print(f"[Cache] ✅ {tag} 新鲜 (age={age_hours:.1f}h, date={cache_date})")
+        logger.debug("[Cache] %s 新鲜 (age=%.1fh, date=%s)", tag, age_hours, cache_date)
         return data, meta
 
     # 过期
-    severity = "🛑" if age_hours > max_age_hours * 2 else "⚠️ "
     meta["stale"] = True
-    print(f"[Cache] {severity} {tag} 过期 (age={age_hours:.1f}h, date={cache_date}, max={max_age_hours}h)")
+    log_fn = logger.error if age_hours > max_age_hours * 2 else logger.warning
+    log_fn("[Cache] %s 过期 (age=%.1fh, date=%s, max=%sh)", tag, age_hours, cache_date, max_age_hours)
 
     if allow_stale:
         return data, meta
@@ -438,7 +441,8 @@ def wrap_strategy_with_risk(strategy_class):
         def __init__(self):
             super().__init__()
             self._entry_price = None
-            self._risk_halted = False
+            self._risk_halted = False   # 回撤熔断：永久停止
+            self._daily_halted = False  # 日限熔断：当日停止，次日重置
             self._peak_value = None
             self._current_date = None
             self._day_start_value = None
@@ -472,6 +476,7 @@ def wrap_strategy_with_risk(strategy_class):
             if self._current_date != current_date:
                 self._current_date = current_date
                 self._day_start_value = value
+                self._daily_halted = False  # 新交易日，重置日限熔断
             drawdown_pct = (self._peak_value - value) / self._peak_value * 100 if self._peak_value else 0
             daily_loss_pct = (self._day_start_value - value) / self._day_start_value * 100 if self._day_start_value else 0
             return drawdown_pct, daily_loss_pct
@@ -505,11 +510,11 @@ def wrap_strategy_with_risk(strategy_class):
                     self.close()
                 return True
             if self.params.daily_loss_limit_pct is not None and daily_loss_pct >= self.params.daily_loss_limit_pct:
-                self._risk_halted = True
+                self._daily_halted = True
                 if self.position and not self._should_block_sell():
                     self.close()
                 return True
-            return self._risk_halted
+            return self._risk_halted or self._daily_halted
 
         def next(self):
             if self._apply_risk_rules():

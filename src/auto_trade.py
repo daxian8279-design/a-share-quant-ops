@@ -9,10 +9,13 @@
 仅用于研究与教学，不构成投资建议。
 """
 
+import logging
 import json
 from pathlib import Path
 
 from common import fetch_daily_bars, get_tushare_pro, today_ymd, years_ago_ymd
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
 CANDIDATE_POOL_FILE = BASE_DIR / "candidate_pool.json"
@@ -37,8 +40,8 @@ RISK_CONFIG = {
     "block_sell_on_limit_down": True, # 跌停不卖（卖不掉）
     "limit_move_pct": 9.8,            # 涨跌停判定阈值（留出四舍五入余量）
     "disable_buys_in_bear_market": True,  # 熊市不开新仓
-    "bear_market_ma_short": 20,       # 熊市判定：短均线
-    "bear_market_ma_long": 60,        # 熊市判定：长均线
+    "benchmark_ma_short": 20,         # 熊市判定：短均线（与 common.py 统一命名）
+    "benchmark_ma_long": 60,          # 熊市判定：长均线（与 common.py 统一命名）
 }
 
 _pro = None
@@ -62,8 +65,8 @@ def is_limit_down(df, i, risk):
 
 
 def in_bear_market(df, i, risk):
-    short_period = risk["bear_market_ma_short"]
-    long_period = risk["bear_market_ma_long"]
+    short_period = risk["benchmark_ma_short"]
+    long_period = risk["benchmark_ma_long"]
     if i < long_period:
         return False
     short_ma = df.iloc[i - short_period + 1:i + 1]["close"].mean()
@@ -99,7 +102,7 @@ def get_data(code, start_date=None, end_date=None):
     if df is None or df.empty:
         raise RuntimeError("历史数据不足")
     df["vol_ma20"] = df["volume"].rolling(20).mean()
-    df["vol_ratio"] = df["volume"] / df["vol_ma20"]
+    df["vol_ratio"] = df["volume"] / df["vol_ma20"].replace(0, float("nan"))
     df["price_ma20"] = df["close"].rolling(20).mean()
     df["pct_change"] = df["close"].pct_change() * 100
     return df.dropna()
@@ -115,7 +118,8 @@ def run_rule_strategy(df, buy_rule, sell_rule, risk_config=None):
     peak_equity = INITIAL_CASH
     day_start_equity = INITIAL_CASH
     current_day = None
-    halted = False
+    halted = False       # 回撤熔断：永久停止
+    daily_halted = False # 日限熔断：当日停止，次日重置
     for i in range(20, len(df)):
         row = df.iloc[i]
         trade_day = row.name.date()
@@ -125,10 +129,18 @@ def run_rule_strategy(df, buy_rule, sell_rule, risk_config=None):
         if current_day != trade_day:
             current_day = trade_day
             day_start_equity = equity
+            daily_halted = False  # 新交易日，重置日限熔断
         drawdown_pct = (peak_equity - equity) / peak_equity * 100 if peak_equity else 0
         daily_loss_pct = (day_start_equity - equity) / day_start_equity * 100 if day_start_equity else 0
-        if drawdown_pct >= risk["max_drawdown_pct"] or daily_loss_pct >= risk["daily_loss_limit_pct"]:
+        if drawdown_pct >= risk["max_drawdown_pct"]:
             halted = True
+            if position > 0 and not (risk["block_sell_on_limit_down"] and is_limit_down(df, i, risk)):
+                cash += position * mark_price
+                position = 0
+                entry_price = 0
+            continue
+        if daily_loss_pct >= risk["daily_loss_limit_pct"]:
+            daily_halted = True
             if position > 0 and not (risk["block_sell_on_limit_down"] and is_limit_down(df, i, risk)):
                 cash += position * mark_price
                 position = 0
@@ -148,7 +160,7 @@ def run_rule_strategy(df, buy_rule, sell_rule, risk_config=None):
                     position = 0
                     entry_price = 0
                 continue
-        if halted or position > 0:
+        if halted or daily_halted or position > 0:
             continue
         if risk["disable_buys_in_bear_market"] and in_bear_market(df, i, risk):
             continue
@@ -239,14 +251,15 @@ def score_stock(code, name):
             "change_20d": change_20d,
             "df": df,
         }
-    except Exception:
+    except Exception as e:
+        logger.warning("score_stock %s(%s) failed: %s", code, name, e)
         return None
 
 
 def evaluate_strategy_out_of_sample(df, strategy_fn, split_ratio=0.7):
     split = max(40, int(len(df) * split_ratio))
     train_df = df.iloc[:split]
-    test_df = df.iloc[split - 20:]
+    test_df = df.iloc[split:]
     return strategy_fn(train_df, RISK_CONFIG), strategy_fn(test_df, RISK_CONFIG)
 
 
