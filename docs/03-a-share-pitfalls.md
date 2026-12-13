@@ -186,4 +186,82 @@ def backtest_strategy_out_of_sample(df, strategy_class, split_ratio=0.7):
 
 ---
 
+
+---
+
+## 九、日限熔断为什么永远不会触发（一个很隐蔽的 bug）
+
+这条不在策略里，在**回测引擎自己身上**。
+
+### 错误写法
+
+```python
+mark_price = fill_price(row["close"], ...)      # 用当日收盘价
+equity     = cash + position * mark_price        # 当日权益
+...
+if current_day != trade_day:
+    day_start_equity = equity                    # 拿当日权益当「今日起点」
+daily_loss_pct = (day_start_equity - equity) / day_start_equity * 100
+```
+
+**`day_start_equity` 和 `equity` 是同一天、同一个价格算出来的同一个数。**
+
+结果：`daily_loss_pct` **恒等于 0**，日限熔断一次都不会触发。
+
+### 为什么特别难发现
+
+- 不报错
+- 代码读起来完全合理（"每天开始记录一下权益"）
+- 熔断逻辑本身（置位、次日重置、拦开仓）全都写对了
+- **只有加探针打印 `daily_loss_pct`，才会发现它永远是 0**
+
+实测：101 个交易日的样本里，`daily_loss_pct` 最大值为 `0.0`，非零个数 `0`。
+
+### 正确写法
+
+```python
+prev_equity = INITIAL_CASH          # 循环外
+...
+for i in range(20, len(df)):
+    equity = cash + position * mark_price
+    if current_day != trade_day:
+        current_day = trade_day
+        day_start_equity = prev_equity   # 用「上一根 K 线收盘权益」
+        daily_halted = False
+    prev_equity = equity                 # 必须在任何 continue 之前更新
+```
+
+**两个要点：**
+
+1. **基准必须是上一根 K 线的权益**，不是当日权益
+2. **`prev_equity = equity` 要放在所有 `continue` 之前** —— 否则一旦某天走了 `continue` 分支，`prev_equity` 就停在更早的一天，后面所有基准都是错的
+
+### 影响有多大
+
+同一段行情、同一个策略：
+
+| | 日限熔断 | 触发次数 | 总收益 |
+|---|---|---:|---:|
+| 修复前 | **从未生效** | 0 | **+29.87%** |
+| 修复后 | 正常生效 | 3 | **+19.42%** |
+
+**差 10 个百分点。**
+
+**这 10 个点不是策略赚的，是「风控没生效」白送的风险敞口。**
+
+### 教训
+
+**风控代码最危险的状态不是「写错了」，是「看起来在跑，实际没生效」。**
+
+因为：
+
+- 写错了会报错，你会去修
+- **没生效不会报错，你还会因为收益好看而更信任它**
+
+**所以：任何风控闸门写完，必须加探针验证它真的会触发。** 用一段「必然触发」的行情喂进去，看计数器和报警有没有动。
+
+**没验证过的风控，等于没有。**
+
+---
+
 *相关：`src/auto_trade.py`（撮合实现）、`src/common.py`（回测框架）*

@@ -120,6 +120,7 @@ def run_rule_strategy(df, buy_rule, sell_rule, risk_config=None):
     current_day = None
     halted = False       # 回撤熔断：永久停止
     daily_halted = False # 日限熔断：当日停止，次日重置
+    prev_equity = INITIAL_CASH   # 上一根 K 线收盘时的权益（日限熔断的基准）
     for i in range(20, len(df)):
         row = df.iloc[i]
         trade_day = row.name.date()
@@ -128,8 +129,11 @@ def run_rule_strategy(df, buy_rule, sell_rule, risk_config=None):
         peak_equity = max(peak_equity, equity)
         if current_day != trade_day:
             current_day = trade_day
-            day_start_equity = equity
+            # 日限基准必须是「上一根 K 线收盘权益」，不能用当日 equity
+            # （当日 equity 就含了当日 close，两者相减恒为 0，日限永不触发）
+            day_start_equity = prev_equity
             daily_halted = False  # 新交易日，重置日限熔断
+        prev_equity = equity      # 必须在任何 continue 之前更新，否则会被跳过
         drawdown_pct = (peak_equity - equity) / peak_equity * 100 if peak_equity else 0
         daily_loss_pct = (day_start_equity - equity) / day_start_equity * 100 if day_start_equity else 0
         if drawdown_pct >= risk["max_drawdown_pct"]:
